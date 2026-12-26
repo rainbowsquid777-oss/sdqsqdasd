@@ -4,6 +4,8 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/ui/GeodeUI.hpp>
+#include <Geode/utils/async.hpp>
+#include <Geode/utils/file.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -776,6 +778,165 @@ class $modify(TrackLevelEditor, LevelEditorLayer) {
     }
 };
 
+// ======================= Geometrize JSON -> vanilla objects =======================
+// Only normal level objects and two color channels are created, so the picture stays without this mod.
+namespace geomimport {
+    constexpr int CIRCLE_ID = 497;          // solid circle
+    constexpr int SQUARE_ID = 211;          // solid square (background / frame)
+    constexpr float CIRCLE_SCALE = 0.04f;   // object scale per 1 unit of radius
+
+    static void setupChannel(LevelEditorLayer* lel, int id, float opacity) {
+        auto em = lel->m_levelSettings->m_effectManager;
+        auto action = em->getColorAction(id);
+        if (!action) {
+            action = ColorAction::create();
+            em->setColorAction(action, id);
+        }
+        action->m_colorID = id;
+        action->m_color = action->m_fromColor = action->m_toColor = ccc3(0, 0, 0);
+        action->m_currentOpacity = action->m_fromOpacity = action->m_toOpacity = opacity;
+        action->m_blending = false;
+        action->m_playerColor = 0;
+        action->m_copyID = 0;
+    }
+
+    // The channel is black, so an additive HSV shift on each object gives its exact color.
+    static std::string hsv(matjson::Value const& color) {
+        float r = color[0].asDouble().unwrapOr(0) / 255.f;
+        float g = color[1].asDouble().unwrapOr(0) / 255.f;
+        float b = color[2].asDouble().unwrapOr(0) / 255.f;
+        float hi = std::max({r, g, b}), d = hi - std::min({r, g, b});
+        float h = 0.f;
+        if (d > 0.f) {
+            if (hi == r) h = 60.f * std::fmod((g - b) / d, 6.f);
+            else if (hi == g) h = 60.f * ((b - r) / d + 2.f);
+            else h = 60.f * ((r - g) / d + 4.f);
+        }
+        if (h > 180.f) h -= 360.f;
+        if (h < -180.f) h += 360.f;
+        return fmt::format("{:.2f}a{:.3f}a{:.3f}a1a1", h, hi > 0.f ? d / hi : 0.f, hi);
+    }
+
+    static void place(std::filesystem::path const& path) {
+        auto lel = LevelEditorLayer::get();
+        if (!lel || !lel->m_editorUI) return;
+
+        auto fail = [](char const* text) { FLAlertLayer::create("JSON Import", text, "OK")->show(); };
+        auto read = file::readJson(path);
+        if (read.isErr()) return fail("Could not read the JSON file.");
+        matjson::Value json = read.unwrap();
+        matjson::Value shapes = json.contains("shapes") ? json["shapes"] : json;
+        if (!shapes.isArray() || shapes.size() == 0) return fail("No shapes in this file.");
+
+        // image size: the first rectangle shape is the Geometrize background
+        float w = 0.f, h = 0.f;
+        for (size_t i = 0; i < shapes.size(); i++) {
+            auto const& sh = shapes[i];
+            if (sh["type"].asInt().unwrapOr(-1) == 0) {
+                w = sh["data"][2].asDouble().unwrapOr(0);
+                h = sh["data"][3].asDouble().unwrapOr(0);
+                break;
+            }
+        }
+        if (w <= 0.f || h <= 0.f) {             // no background: use the extent of the centers
+            for (size_t i = 0; i < shapes.size(); i++) {
+                w = std::max<float>(w, shapes[i]["data"][0].asDouble().unwrapOr(0));
+                h = std::max<float>(h, shapes[i]["data"][1].asDouble().unwrapOr(0));
+            }
+        }
+        if (w <= 0.f || h <= 0.f) return fail("Could not find the image size.");
+
+        auto mod = Mod::get();
+        float unit = static_cast<float>(mod->getSettingValue<double>("json-width")) * 30.f / w; // units per pixel
+        float fix = static_cast<float>(mod->getSettingValue<double>("json-circle-fix"));
+        int channel = static_cast<int>(mod->getSettingValue<int64_t>("json-channel"));
+
+        // the picture is centered on the middle of the screen
+        auto win = CCDirector::get()->getWinSize();
+        auto center = lel->m_objectLayer->convertToNodeSpace(ccp(win.width / 2, win.height / 2));
+        float left = center.x - w * unit / 2, top = center.y + h * unit / 2;
+
+        std::string out;
+        out.reserve(shapes.size() * 140);
+        int count = 0, z = 1;
+        float spill = 0.f;                      // how far (pixels) ellipses reach outside the image
+
+        auto add = [&](int id, float px, float py, float sx, float sy, float rot, int ch, std::string const& col) {
+            out += fmt::format(
+                "1,{},2,{:.3f},3,{:.3f},6,{:.2f},128,{:.4f},129,{:.4f},21,{},41,1,43,{},24,5,25,{},64,1,67,1,121,1;",
+                id, left + px * unit, top - py * unit, rot, sx, sy, ch, col, z++
+            );
+            count++;
+        };
+
+        for (size_t i = 0; i < shapes.size(); i++) {
+            auto const& sh = shapes[i];
+            int type = sh["type"].asInt().unwrapOr(-1);
+            auto const& d = sh["data"];
+            auto num = [&](int k) { return static_cast<float>(d[k].asDouble().unwrapOr(0)); };
+            auto col = hsv(sh["color"]);
+            int ch = sh["color"][3].asInt().unwrapOr(255) >= 250 ? channel + 1 : channel;
+
+            if (type == 0) {                    // rectangle background: x1, y1, x2, y2
+                float rw = num(2) - num(0), rh = num(3) - num(1);
+                add(SQUARE_ID, num(0) + rw / 2, num(1) + rh / 2, rw * unit / 30.f, rh * unit / 30.f, 0.f, ch, col);
+                continue;
+            }
+            float rx, ry, rot = 0.f;
+            if (type == 3 || type == 4) {       // ellipse / rotated ellipse: x, y, rx, ry, degrees
+                rx = num(2); ry = num(3);
+                if (type == 4) rot = num(4);
+            } else if (type == 5) {             // circle: x, y, r
+                rx = ry = num(2);
+            } else {
+                continue;                       // other shape types are not supported
+            }
+            float a = rot * 3.14159265f / 180.f;
+            float ex = std::hypot(rx * std::cos(a), ry * std::sin(a));
+            float ey = std::hypot(rx * std::sin(a), ry * std::cos(a));
+            spill = std::max({spill, ex - num(0), num(0) + ex - w, ey - num(1), num(1) + ey - h});
+            add(CIRCLE_ID, num(0), num(1), rx * unit * CIRCLE_SCALE * fix, ry * unit * CIRCLE_SCALE * fix, rot, ch, col);
+        }
+        if (count == 0) return fail("No supported shapes (rectangle / ellipse / circle).");
+
+        if (mod->getSettingValue<bool>("json-frame") && spill > 0.f) {
+            auto black = std::string("0a0a0a1a1");
+            float m = spill + 2.f, k = unit / 30.f;
+            add(SQUARE_ID, -m / 2, h / 2, m * k, (h + 2 * m) * k, 0.f, channel + 1, black);      // left
+            add(SQUARE_ID, w + m / 2, h / 2, m * k, (h + 2 * m) * k, 0.f, channel + 1, black);   // right
+            add(SQUARE_ID, w / 2, -m / 2, w * k, m * k, 0.f, channel + 1, black);                // top
+            add(SQUARE_ID, w / 2, h + m / 2, w * k, m * k, 0.f, channel + 1, black);             // bottom
+        }
+
+        setupChannel(lel, channel, 128.f / 255.f);
+        setupChannel(lel, channel + 1, 1.f);
+        lel->updateLevelColors();
+
+        auto objects = lel->createObjectsFromString(out, true, true);
+        if (!objects || objects->count() == 0) return fail("Objects could not be created.");
+        lel->m_undoObjects->addObject(UndoObject::createWithArray(objects, UndoCommand::Paste));
+
+        auto ui = lel->m_editorUI;
+        ui->deselectAll();
+        ui->selectObjects(objects, true);
+        ui->updateButtons();
+        ui->updateObjectInfoLabel();
+        Notification::create(fmt::format("Placed {} objects", count), NotificationIcon::Success)->show();
+    }
+
+    static void pickFile() {
+        file::FilePickOptions options;
+        options.filters.push_back({ "Geometrize JSON", { "*.json" } });
+        async::spawn(file::pick(file::PickMode::OpenFile, options), [](file::PickResult result) {
+            if (result.isErr()) {
+                Notification::create("Could not open the file picker", NotificationIcon::Error)->show();
+                return;
+            }
+            if (auto path = result.unwrap()) place(*path);   // nothing = cancelled
+        });
+    }
+}
+
 // Editor buttons: Placer (settings), Save (gimmick), Clear (delete all gimmicks).
 class $modify(PlacerEditorUI, EditorUI) {
     void keepGeneratedVisible(float) {
@@ -812,6 +973,7 @@ class $modify(PlacerEditorUI, EditorUI) {
             g_gimmicks.clear(); storeGimmicks();
             FLAlertLayer::create("Layout Placer", "All saved gimmicks were deleted.", "OK")->show();
         });
+        addBtn("JSON", size.height - 200.f, []() { geomimport::pickFile(); });
         this->addChild(menu, 100);
         return true;
     }

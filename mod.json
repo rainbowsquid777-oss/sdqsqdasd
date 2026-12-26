@@ -5,9 +5,9 @@
 	},
 	"id": "user.layoutplacer",
 	"name": "Layout Placer",
-	"version": "v1.13.0",
+	"version": "v1.14.0",
 	"developer": "user",
-	"description": "Place objects during editor playtest; save gimmicks together with your latest playtest route, and paste them automatically when your click effects and route match the saved route.",
+	"description": "Place objects during editor playtest; save gimmicks together with your latest playtest route, and paste them automatically when your click effects and route match the saved route. Also imports Geometrize JSON files as ellipse objects (JSON button in the editor).",
 	"tags": [
 		"editor",
 		"utility"
@@ -155,6 +155,35 @@
 			"description": "Show a small message for every click and every detected click effect.",
 			"type": "bool",
 			"default": true
+		},
+		"json-width": {
+			"name": "JSON: picture width (blocks)",
+			"type": "float",
+			"default": 20.0,
+			"min": 1.0,
+			"max": 500.0
+		},
+		"json-frame": {
+			"name": "JSON: black frame",
+			"description": "Cover the parts of ellipses that stick out of the picture with four black squares.",
+			"type": "bool",
+			"default": true
+		},
+		"json-channel": {
+			"name": "JSON: color channel",
+			"description": "This channel and the next one are overwritten. Use two channels the level does not use.",
+			"type": "int",
+			"default": 990,
+			"min": 1,
+			"max": 998
+		},
+		"json-circle-fix": {
+			"name": "JSON: ellipse size fix",
+			"description": "Raise if there are gaps, lower if the picture looks too thick.",
+			"type": "float",
+			"default": 1.0,
+			"min": 0.1,
+			"max": 10.0
 		}
 	}
 }
