@@ -6,7 +6,7 @@
 	},
 	"id": "user.layoutplacer",
 	"name": "Layout Placer",
-	"version": "v1.15.0",
+	"version": "v1.16.0",
 	"developer": "user",
 	"description": "Place objects during editor playtest; save gimmicks together with your latest playtest route, and paste them automatically when your click effects and route match the saved route. Also imports Geometrize JSON files as ellipse objects (JSON button in the editor).",
 	"tags": [

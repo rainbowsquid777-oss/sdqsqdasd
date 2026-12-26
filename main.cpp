@@ -830,11 +830,13 @@ namespace geomimport {
 
         // image size: the first rectangle shape is the Geometrize background
         float w = 0.f, h = 0.f;
+        bool clearBg = false;               // alpha 0 background = transparent picture
         for (size_t i = 0; i < shapes.size(); i++) {
             auto const& sh = shapes[i];
             if (sh["type"].asInt().unwrapOr(-1) == 0) {
                 w = sh["data"][2].asDouble().unwrapOr(0);
                 h = sh["data"][3].asDouble().unwrapOr(0);
+                clearBg = sh["color"][3].asInt().unwrapOr(255) == 0;
                 break;
             }
         }
@@ -874,6 +876,7 @@ namespace geomimport {
             int type = sh["type"].asInt().unwrapOr(-1);
             auto const& d = sh["data"];
             auto num = [&](int k) { return static_cast<float>(d[k].asDouble().unwrapOr(0)); };
+            if (sh["color"][3].asInt().unwrapOr(255) == 0) continue;   // invisible
             auto col = hsv(sh["color"]);
             int ch = sh["color"][3].asInt().unwrapOr(255) >= 250 ? channel + 1 : channel;
 
@@ -899,7 +902,7 @@ namespace geomimport {
         }
         if (count == 0) return fail("No supported shapes (rectangle / ellipse / circle).");
 
-        if (mod->getSettingValue<bool>("json-frame") && spill > 0.f) {
+        if (mod->getSettingValue<bool>("json-frame") && !clearBg && spill > 0.f) {
             auto black = std::string("0a0a0a1a1");
             float m = spill + 2.f, k = unit / 30.f;
             add(SQUARE_ID, -m / 2, h / 2, m * k, (h + 2 * m) * k, 0.f, channel + 1, black);      // left
