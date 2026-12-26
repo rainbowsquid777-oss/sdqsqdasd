@@ -1,7 +1,8 @@
 {
 	"geode": "5.11.2",
 	"gd": {
-		"win": "2.2081"
+		"win": "2.2081",
+		"android": "2.2081"
 	},
 	"id": "user.layoutplacer",
 	"name": "Layout Placer",
