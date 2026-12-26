@@ -940,6 +940,74 @@ namespace geomimport {
     }
 }
 
+// A round handle above "Placer": drag it to move all editor buttons (Placer, Save, Clear, JSON) together.
+// The position is saved and restored the next time the editor is opened.
+class DragDot : public CCLayer {
+    CCMenu* m_menu = nullptr;
+    CCPoint m_home;    // dot position when the buttons have not been moved
+    CCPoint m_grab;    // offset minus touch position while dragging
+
+    // Moves the dot and the buttons by "off", keeping all of them on the screen.
+    void applyOffset(CCPoint off) {
+        float x0 = m_home.x - 10.f, x1 = m_home.x + 10.f, y0 = m_home.y - 10.f, y1 = m_home.y + 10.f;
+        for (auto child : CCArrayExt<CCNode*>(m_menu->getChildren())) {
+            CCRect r = child->boundingBox();
+            x0 = std::min(x0, r.getMinX()); x1 = std::max(x1, r.getMaxX());
+            y0 = std::min(y0, r.getMinY()); y1 = std::max(y1, r.getMaxY());
+        }
+        auto win = CCDirector::get()->getWinSize();
+        off.x = std::max(-x0, std::min(off.x, win.width - x1));
+        off.y = std::max(-y0, std::min(off.y, win.height - y1));
+        m_menu->setPosition(off);
+        this->setPosition(m_home + off);
+    }
+
+    bool setup(CCMenu* menu, CCPoint home) {
+        if (!CCLayer::init()) return false;
+        m_menu = menu; m_home = home;
+        auto dot = CCDrawNode::create();
+        dot->drawDot(ccp(0.f, 0.f), 9.f, ccc4f(0.f, 0.f, 0.f, 0.8f));
+        dot->drawDot(ccp(0.f, 0.f), 7.f, ccc4f(1.f, 1.f, 1.f, 0.9f));
+        this->addChild(dot);
+        applyOffset(ccp(
+            static_cast<float>(Mod::get()->getSavedValue<double>("ui-x", 0.0)),
+            static_cast<float>(Mod::get()->getSavedValue<double>("ui-y", 0.0))
+        ));
+        this->setTouchEnabled(true);
+        return true;
+    }
+
+public:
+    static DragDot* create(CCMenu* menu, CCPoint home) {
+        auto ret = new DragDot();
+        if (ret->setup(menu, home)) { ret->autorelease(); return ret; }
+        delete ret;
+        return nullptr;
+    }
+
+    void registerWithTouchDispatcher() override {
+        // just above normal menus (-128); swallow, so the editor does not pan or place objects while dragging
+        CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this, -129, true);
+    }
+    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+        if (!nodeIsVisible(this)) return false;
+        auto p = this->getParent()->convertToNodeSpace(touch->getLocation());
+        if (ccpDistance(p, this->getPosition()) > 15.f) return false;
+        m_grab = m_menu->getPosition() - p;
+        return true;
+    }
+    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+        applyOffset(this->getParent()->convertToNodeSpace(touch->getLocation()) + m_grab);
+    }
+    void ccTouchEnded(CCTouch*, CCEvent*) override { save(); }
+    void ccTouchCancelled(CCTouch*, CCEvent*) override { save(); }
+
+    void save() {
+        Mod::get()->setSavedValue<double>("ui-x", m_menu->getPositionX());
+        Mod::get()->setSavedValue<double>("ui-y", m_menu->getPositionY());
+    }
+};
+
 // Editor buttons: Placer (settings), Save (gimmick), Clear (delete all gimmicks).
 class $modify(PlacerEditorUI, EditorUI) {
     void keepGeneratedVisible(float) {
@@ -978,6 +1046,7 @@ class $modify(PlacerEditorUI, EditorUI) {
         });
         addBtn("JSON", size.height - 200.f, []() { geomimport::pickFile(); });
         this->addChild(menu, 100);
+        this->addChild(DragDot::create(menu, ccp(45.f, size.height - 88.f)), 101);
         return true;
     }
 };
