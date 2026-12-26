@@ -817,7 +817,7 @@ namespace geomimport {
         return fmt::format("{:.2f}a{:.3f}a{:.3f}a1a1", h, hi > 0.f ? d / hi : 0.f, hi);
     }
 
-    static void place(std::filesystem::path const& path) {
+    static void place(asp::fs::Path const& path) {
         auto lel = LevelEditorLayer::get();
         if (!lel || !lel->m_editorUI) return;
 

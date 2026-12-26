@@ -1,12 +1,12 @@
 {
-	"geode": "5.11.2",
+	"geode": "6.2.0",
 	"gd": {
-		"win": "2.2081",
-		"android": "2.2081"
+		"win": "2.2091",
+		"android": "2.2091"
 	},
 	"id": "user.layoutplacer",
 	"name": "Layout Placer",
-	"version": "v1.14.0",
+	"version": "v1.15.0",
 	"developer": "user",
 	"description": "Place objects during editor playtest; save gimmicks together with your latest playtest route, and paste them automatically when your click effects and route match the saved route. Also imports Geometrize JSON files as ellipse objects (JSON button in the editor).",
 	"tags": [
