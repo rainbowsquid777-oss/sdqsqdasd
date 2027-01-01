@@ -6,7 +6,7 @@
 	},
 	"id": "user.layoutplacer",
 	"name": "Layout Placer",
-	"version": "v1.17.0",
+	"version": "v1.18.0",
 	"developer": "user",
 	"description": "Place objects during editor playtest; save gimmicks together with your latest playtest route, and paste them automatically when your click effects and route match the saved route. Also imports Geometrize JSON files as ellipse objects (JSON button in the editor).",
 	"tags": [
@@ -177,6 +177,14 @@
 			"default": 990,
 			"min": 1,
 			"max": 998
+		},
+		"json-group": {
+			"name": "JSON: first GIF group",
+			"description": "A GIF uses (frames x 2) groups from this number on. Use groups the level does not use.",
+			"type": "int",
+			"default": 1000,
+			"min": 1,
+			"max": 9999
 		},
 		"json-circle-fix": {
 			"name": "JSON: ellipse size fix",

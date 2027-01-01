@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <random>
 #include <sstream>
 using namespace geode::prelude;
@@ -817,6 +818,95 @@ namespace geomimport {
         return fmt::format("{:.2f}a{:.3f}a{:.3f}a1a1", h, hi > 0.f ? d / hi : 0.f, hi);
     }
 
+    // GIF frames (gif2gd.html): {width, height, palette:[[r,g,b]], frames:[{delay, rects:[[x,y,length,color]]}]}
+    // Every frame is one group. Toggle triggers swap the groups and spawn triggers repeat the animation.
+    static void placeGif(LevelEditorLayer* lel, matjson::Value const& json) {
+        auto fail = [](char const* text) { FLAlertLayer::create("JSON Import", text, "OK")->show(); };
+        int w = static_cast<int>(json["width"].asInt().unwrapOr(0));
+        int h = static_cast<int>(json["height"].asInt().unwrapOr(0));
+        auto const& palette = json["palette"];
+        auto const& frames = json["frames"];
+        int n = static_cast<int>(frames.size());
+        if (w <= 0 || h <= 0 || n == 0 || palette.size() == 0) return fail("This is not a GIF frame JSON file.");
+
+        auto mod = Mod::get();
+        int group = static_cast<int>(mod->getSettingValue<int64_t>("json-group"));
+        if (n > 1 && group + 2 * n - 1 > 9999) return fail("Not enough groups. Lower \"JSON: first GIF group\" or use fewer frames.");
+        int channel = static_cast<int>(mod->getSettingValue<int64_t>("json-channel")) + 1;   // the opaque channel
+        float unit = static_cast<float>(mod->getSettingValue<double>("json-width")) * 30.f / w;
+
+        auto win = CCDirector::get()->getWinSize();
+        auto center = lel->m_objectLayer->convertToNodeSpace(ccp(win.width / 2, win.height / 2));
+        float left = center.x - w * unit / 2, top = center.y + h * unit / 2;
+
+        std::vector<std::string> colors;
+        for (size_t i = 0; i < palette.size(); i++) colors.push_back(hsv(palette[i]));
+
+        // rectangles that appear in every frame are placed only once, without a group
+        std::vector<std::vector<std::string>> keys(n);
+        std::map<std::string, int> uses;
+        for (int f = 0; f < n; f++) {
+            auto const& rects = frames[f]["rects"];
+            for (size_t i = 0; i < rects.size(); i++) {
+                int v[4];
+                for (int k = 0; k < 4; k++) v[k] = static_cast<int>(rects[i][k].asInt().unwrapOr(0));
+                if (v[3] < 0 || v[3] >= static_cast<int>(colors.size())) return fail("Bad color number in the file.");
+                auto key = fmt::format("{} {} {} {}", v[0], v[1], v[2], v[3]);
+                keys[f].push_back(key);
+                uses[key]++;
+            }
+        }
+
+        std::string art, triggers;
+        int count = 0;
+        auto add = [&](std::string const& key, int g) {
+            std::istringstream in(key);
+            int x, y, len, col;
+            in >> x >> y >> len >> col;
+            art += fmt::format("1,{},2,{:.3f},3,{:.3f},128,{:.4f},129,{:.4f},21,{},41,1,43,{},24,5,64,1,67,1,121,1",
+                SQUARE_ID, left + (x + len / 2.f) * unit, top - (y + .5f) * unit, len * unit / 30.f, unit / 30.f, channel, colors[col]);
+            if (g > 0) art += fmt::format(",57,{}", g);
+            art += ';';
+            count++;
+        };
+        for (auto& key : keys[0]) if (uses[key] == n) add(key, 0);
+        for (int f = 0; f < n; f++) for (auto& key : keys[f]) if (uses[key] < n) add(key, group + f);
+        if (count == 0) return fail("No pixels in this file.");
+
+        if (n > 1) {
+            // groups: [group, group + n) = frames, [group + n, group + 2n) = the step that shows each frame
+            for (int f = 0; f < n; f++)   // hide every frame at the start of the level
+                triggers += fmt::format("1,1049,2,0,3,{},51,{};", 600 + f * 30, group + f);
+            triggers += fmt::format("1,1268,2,0,3,570,51,{},63,0.1;", group + n);
+            for (int f = 0; f < n; f++) {
+                int x = 600 + f * 90, step = group + n + f;
+                float delay = static_cast<float>(frames[f]["delay"].asDouble().unwrapOr(0.1));
+                triggers += fmt::format("1,1049,2,{},3,870,51,{},57,{},62,1,87,1;", x, group + (f + n - 1) % n, step);
+                triggers += fmt::format("1,1049,2,{},3,900,51,{},56,1,57,{},62,1,87,1;", x, group + f, step);
+                triggers += fmt::format("1,1268,2,{},3,930,51,{},63,{:.3f},57,{},62,1,87,1;", x, group + n + (f + 1) % n, delay, step);
+            }
+        }
+
+        setupChannel(lel, channel, 1.f);
+        lel->updateLevelColors();
+
+        auto objects = lel->createObjectsFromString(art, true, true);
+        if (!objects || objects->count() == 0) return fail("Objects could not be created.");
+        lel->m_undoObjects->addObject(UndoObject::createWithArray(objects, UndoCommand::Paste));
+        if (!triggers.empty()) {
+            auto made = lel->createObjectsFromString(triggers, true, true);
+            if (made && made->count()) lel->m_undoObjects->addObject(UndoObject::createWithArray(made, UndoCommand::Paste));
+        }
+
+        // only the picture is selected, so moving it does not move the triggers
+        auto ui = lel->m_editorUI;
+        ui->deselectAll();
+        ui->selectObjects(objects, true);
+        ui->updateButtons();
+        ui->updateObjectInfoLabel();
+        Notification::create(fmt::format("Placed {} pixel objects, {} frames", count, n), NotificationIcon::Success)->show();
+    }
+
     static void place(asp::fs::Path const& path) {
         auto lel = LevelEditorLayer::get();
         if (!lel || !lel->m_editorUI) return;
@@ -825,6 +915,7 @@ namespace geomimport {
         auto read = file::readJson(path);
         if (read.isErr()) return fail("Could not read the JSON file.");
         matjson::Value json = read.unwrap();
+        if (json.contains("frames")) return placeGif(lel, json);
         matjson::Value shapes = json.contains("shapes") ? json["shapes"] : json;
         if (!shapes.isArray() || shapes.size() == 0) return fail("No shapes in this file.");
 
